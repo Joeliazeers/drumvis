@@ -97,3 +97,7 @@ Pemetaan: Kick→kick, Snare→snare, Hi-Hat & HH Pedal→hi-hat, Crash & Ride�
 - Sheet dari gambar/PDF tidak didukung (hanya MIDI/MusicXML).
 - MusicXML: hanya `score-partwise`; D.S./D.C./Coda tidak diikuti (diputar lurus + peringatan).
 - Deteksi BPM mengasumsikan tempo lagu konstan.
+
+## Lisensi
+
+Kode DrumVis dirilis di bawah lisensi MIT — lihat `LICENSE`.

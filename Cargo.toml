@@ -3,6 +3,7 @@ name = "drumvis"
 version = "0.1.0"
 edition = "2021"
 description = "Visualisasi drum sheet (MIDI/MusicXML) sinkron dengan backtrack"
+license = "MIT"
 
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
