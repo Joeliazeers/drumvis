@@ -1,0 +1,114 @@
+desc:DrumVis V-Drums voicing (Roland-style kit shaper)
+//tags: drums eq compressor limiter
+// Puts a "Roland V-Drums" character on the DrumGizmo/DRSKit mix, tuned from the audio of the
+// reference video "back number - Kimi no Koibito ni Nattara" (high school drum cover, Roland V-Drums).
+// Chain: compressor -> 5-band voicing EQ -> look-ahead peak limiter.
+//   EQ: tight low-mids, snappy 2-3 kHz attack, kick fundamental kept, softer top (see EQ_ constants in @slider).
+//   Dynamics: gentle glue, brickwall at the ceiling (the DRSKit mix peaks above 0 dBFS without it).
+// Put it on the MASTER track (the DrumGizmo track is 16-channel multi-out; the mic tracks sum into master).
+// Adds `lookahead` ms of latency (default 1 ms); set lookahead to 0 for none.
+
+slider1:115<0,150,1>Voicing EQ amount (%)
+slider2:-18<-40,0,0.5>Comp threshold (dB)
+slider3:3<1,10,0.1>Comp ratio (:1)
+slider4:5<0.5,50,0.5>Comp attack (ms)
+slider5:120<20,500,1>Comp release (ms)
+slider6:3<-12,12,0.1>Output gain (dB)
+slider7:-0.5<-12,0,0.1>Limiter ceiling (dBFS)
+slider8:1<0,1,1{Off,On}>Dynamics (comp + limiter)
+slider9:1<0,5,0.1>Limiter lookahead (ms)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+NB = 5;            // EQ bands
+COEF = 0;          // 5 coefs per band
+ST = 64;           // states: ch*64 + band*4 + (x1,x2,y1,y2)
+GTR = 1024;        // limiter gain-target ring (max 2048 samples)
+DLY = 4096;        // limiter delay line L (2048); R at DLYR
+DLYR = 6144;
+i = 0; loop(2048, GTR[i] = 1; i += 1);
+gl = 1; gr = 0; gpos = 0;
+
+function setup_peq(b, f0, g, q) local(A, w0, al, cw, a0, p) (
+  A = 10 ^ (g / 40); w0 = 2 * $pi * f0 / srate; al = sin(w0) / (2 * q); cw = cos(w0);
+  a0 = 1 + al / A; p = COEF + b * 5;
+  p[0] = (1 + al * A) / a0; p[1] = -2 * cw / a0; p[2] = (1 - al * A) / a0;
+  p[3] = -2 * cw / a0;      p[4] = (1 - al / A) / a0;
+);
+function setup_lshelf(b, f0, g) local(A, w0, al, cw, sA, a0, p) (
+  A = 10 ^ (g / 40); w0 = 2 * $pi * f0 / srate; al = sin(w0) / 2 * sqrt(2); cw = cos(w0);
+  sA = 2 * sqrt(A) * al; a0 = (A + 1) + (A - 1) * cw + sA; p = COEF + b * 5;
+  p[0] = A * ((A + 1) - (A - 1) * cw + sA) / a0;
+  p[1] = 2 * A * ((A - 1) - (A + 1) * cw) / a0;
+  p[2] = A * ((A + 1) - (A - 1) * cw - sA) / a0;
+  p[3] = -2 * ((A - 1) + (A + 1) * cw) / a0;
+  p[4] = ((A + 1) + (A - 1) * cw - sA) / a0;
+);
+function setup_hshelf(b, f0, g) local(A, w0, al, cw, sA, a0, p) (
+  A = 10 ^ (g / 40); w0 = 2 * $pi * f0 / srate; al = sin(w0) / 2 * sqrt(2); cw = cos(w0);
+  sA = 2 * sqrt(A) * al; a0 = (A + 1) - (A - 1) * cw + sA; p = COEF + b * 5;
+  p[0] = A * ((A + 1) + (A - 1) * cw + sA) / a0;
+  p[1] = -2 * A * ((A - 1) + (A + 1) * cw) / a0;
+  p[2] = A * ((A + 1) + (A - 1) * cw - sA) / a0;
+  p[3] = 2 * ((A - 1) - (A + 1) * cw) / a0;
+  p[4] = ((A + 1) - (A - 1) * cw - sA) / a0;
+);
+// One biquad band (direct form I) for channel offset `ch` (0 or 64).
+function biq(x, b, ch) local(c, s, y) (
+  c = COEF + b * 5; s = ST + ch + b * 4;
+  y = c[0] * x + c[1] * s[0] + c[2] * s[1] - c[3] * s[2] - c[4] * s[3];
+  s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y;
+  y;
+);
+
+@slider
+k = slider1 / 100;
+setup_lshelf(0, 70, 3.0 * k);
+setup_peq(1, 143, -4.95 * k, 1.34);
+setup_peq(2, 350, -2.52 * k, 0.52);
+setup_peq(3, 2409, 6.98 * k, 0.81);
+setup_hshelf(4, 13990, -2.69 * k);
+thr = slider2; slope = 1 - 1 / slider3;
+ca = 1 - exp(-1 / (slider4 * 0.001 * srate));
+cr = 1 - exp(-1 / (slider5 * 0.001 * srate));
+mk = slider6;
+clipv = 10 ^ (slider7 / 20);
+LA = min(2040, floor(slider9 * 0.001 * srate + 0.5));
+latc = 1 - exp(-4 / max(LA, 1));
+relc = 1 - exp(-1 / (0.08 * srate));
+dyn = slider8 >= 0.5;
+pdc_delay = dyn ? LA : 0; pdc_bot_ch = 0; pdc_top_ch = 2;
+
+@sample
+l = spl0; r = spl1;
+// --- compressor (stereo-linked, soft knee 6 dB) with make-up gain ---
+dyn ? (
+  lv = max(abs(l), abs(r)); lvdb = log(max(lv, 0.000001)) * 8.685889638;
+  ov = lvdb - thr;
+  gt = 0;
+  ov > -3 ? (gt = ov >= 3 ? ov * slope : slope * (ov + 3) * (ov + 3) / 12;);
+  gr += (gt - gr) * (gt > gr ? ca : cr);
+  g = exp((mk - gr) * 0.1151292546);
+) : (
+  g = exp(mk * 0.1151292546);
+);
+l *= g; r *= g;
+// --- voicing EQ ---
+b = 0; loop(NB, l = biq(l, b, 0); r = biq(r, b, 64); b += 1);
+// --- look-ahead peak limiter ---
+dyn ? (
+  pk = max(abs(l), abs(r));
+  GTR[gpos] = pk > clipv ? clipv / pk : 1;
+  DLY[gpos] = l; DLYR[gpos] = r;
+  m = 1; j = 0; loop(LA + 1, m = min(m, GTR[(gpos - j + 2048) & 2047]); j += 1);
+  gl += (m - gl) * (m < gl ? latc : relc);
+  rp = (gpos - LA + 2048) & 2047;
+  l = DLY[rp] * gl; r = DLYR[rp] * gl;
+  l = max(-clipv, min(clipv, l)); r = max(-clipv, min(clipv, r));
+  gpos = (gpos + 1) & 2047;
+);
+spl0 = l; spl1 = r;

@@ -1,0 +1,60 @@
+desc:DrumVis volume (receives DrumVis volume, scales the sound)
+//tags: drums volume utility
+// Lets DrumVis' own "Suara drum (REAPER)" slider change the loudness of the sound without touching any REAPER fader.
+// DrumVis sends MIDI CC7 on channel 16 about 5x/second while it is playing sheet drums to REAPER.
+// Use TWO instances of this effect:
+//   1. Mode "Receive": on the DrumGizmo track, BEFORE DrumGizmo. Swallows the CC and passes all other MIDI through.
+//   2. Mode "Apply":   on the MASTER track, FIRST in the chain. Scales the audio by the received volume.
+// Reset: if no CC arrives for 1.5 s (DrumVis paused, closed or crashed) the gain glides back to 100%,
+// so playing the pads live is never left quiet.
+
+options:gmem=DrumVisVolume
+slider1:0<0,1,1{Receive (DrumGizmo track, before DrumGizmo),Apply (Master track)}>Mode
+slider2:2<1,3,0.1>Volume curve (gain = volume ^ curve)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+// gmem[0] = last volume 0..1, gmem[1] = message counter (changes on every CC)
+mode_apply = 0;
+clk = 0;            // seconds of audio processed by this instance
+last_tok = -1;
+last_seen = -1000;
+g = 1; tgt = 1; coef = 0;
+
+@slider
+mode_apply = slider1 >= 0.5;
+
+@block
+mode_apply ? (
+  // Apply: keep a sample clock (works live and in offline render) and watch the counter.
+  clk += samplesblock / srate;
+  tok = gmem[1];
+  tok != last_tok ? (
+    was_lapsed = (clk - last_seen) > 1.5;
+    last_tok = tok; last_seen = clk;
+    tgt = gmem[0] ^ slider2;
+    was_lapsed ? g = tgt;                 // first message after a pause: jump, so the first hit is already at volume
+  );
+  lapsed = (clk - last_seen) > 1.5;
+  lapsed ? tgt = 1;
+  // fast when following the slider, slow glide back to 100% after a lapse (let cymbal tails ring evenly)
+  coef = 1 - exp(-1 / ((lapsed ? 1.0 : 0.03) * srate));
+) : (
+  // Receive: take our CC out of the MIDI stream, pass everything else.
+  while (midirecv(ofs, m1, m2, m3)) (
+    m1 == 0xBF && m2 == 7 ? (
+      gmem[0] = m3 / 127;
+      gmem[1] = (gmem[1] + 1) % 1000000;
+    ) : midisend(ofs, m1, m2, m3);
+  );
+);
+
+@sample
+mode_apply ? (
+  g += (tgt - g) * coef;
+  spl0 *= g; spl1 *= g;
+);
